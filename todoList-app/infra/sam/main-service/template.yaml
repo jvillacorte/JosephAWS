@@ -69,7 +69,11 @@ Resources:
         AllowOrigins:
           - !Ref FrontendOrigin
         AllowHeaders:
-          - '*'
+          - Authorization
+          - Content-Type
+          - X-Amz-Date
+          - X-Api-Key
+          - X-Amz-Security-Token
 
   getTodos:
     Type: AWS::Serverless::Function
