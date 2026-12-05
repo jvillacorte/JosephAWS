@@ -267,24 +267,25 @@ async function _handleFileUpload(file: File): Promise<void> {
     displayTypingIndicator();
 
     try {
-        const { uploadToS3 } = await import('./s3upload');
-        const { config: appConfig } = await import('./config');
-        const todoID = localStorage.getItem('todoID') ?? '';
-        const key = await uploadToS3(file, todoID || 'unassigned');
-        const fileUrl = `https://${appConfig.cdnDomain}/${key}`;
+        const todoID = localStorage.getItem('todoID');
+        const modal = document.getElementById('descriptionModal');
+        const title = document.getElementById('descriptionTitle')?.textContent;
+        if (!todoID || modal?.dataset.loadedTodoId !== todoID || !title) {
+            throw new Error('Open a todo first to select it for the attachment.');
+        }
+        if (!window.confirm(`Attach "${file.name}" to "${title}"?`)) {
+            removeTypingIndicator();
+            return;
+        }
+        const { uploadTodoFile } = await import('./api');
+        await uploadTodoFile(todoID, file);
 
         removeTypingIndicator();
-
-        const msg = todoID
-            ? `I just uploaded "${file.name}". Its URL is: ${fileUrl}. Please attach it to the currently open todo.`
-            : `I just uploaded "${file.name}". Its URL is: ${fileUrl}. Please ask me which todo to attach it to.`;
-
-        displayMessage(msg, 'user');
-        displayTypingIndicator();
-        ws.send(JSON.stringify({ human: msg }));
+        displayMessage(`Attached ${file.name} to ${title}.`, 'bot');
+        document.dispatchEvent(new CustomEvent('chat:attachmentUploaded', { detail: { todoID } }));
     } catch (err) {
         removeTypingIndicator();
-        displayMessage('File upload failed. Please try again.', 'bot', false);
+        displayMessage(err instanceof Error ? err.message : 'File upload failed. Please try again.', 'bot', false);
         console.error('[chatbot] file upload error:', err);
     }
 }

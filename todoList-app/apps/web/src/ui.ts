@@ -14,34 +14,6 @@ function escapeHtml(value: unknown): string {
         .replace(/'/g, '&#39;');
 }
 
-/**
- * Turn the stored attachment URL into a link the browser can open.
- *
- * The stored value is "https://<cdn>/<userID>/<todoID>/<uuid>-<fileName>" with the
- * key written RAW (not encoded). S3 treats a literal "+" in a URL path as a space,
- * so a key such as "me+test@mail.com/..." or a file called "a+b (1).pdf" would point
- * at an object that does not exist and S3 answers 403 AccessDenied. We therefore
- * percent-encode every path segment ourselves ("+" -> %2B, space -> %20, "@" -> %40).
- * Only http(s) links are allowed (blocks javascript: URLs).
- */
-function safeFileHref(filePath: string): string {
-    try {
-        const url = new URL(filePath);
-        if (url.protocol !== 'https:' && url.protocol !== 'http:') return '#';
-        const encoded = url.pathname
-            .split('/')
-            .map(seg => {
-                let raw = seg;
-                try { raw = decodeURIComponent(seg); } catch { /* literal % in the name */ }
-                return encodeURIComponent(raw);
-            })
-            .join('/');
-        return `${url.origin}${encoded}`;
-    } catch {
-        return '#';
-    }
-}
-
   function getElement(id: string): HTMLElement | null {
       return document.getElementById(id);
   }
@@ -149,8 +121,8 @@ export function renderFiles(files: TodoFile[]): void {
     }
     list.innerHTML = files.map(f => `
         <div class="d-flex align-items-center justify-content-between mb-1" data-fileid="${escapeHtml(f.fileID)}">
-            <a href="${escapeHtml(safeFileHref(f.filePath))}" target="_blank" rel="noopener noreferrer" class="text-truncate mr-2" style="max-width:200px">${escapeHtml(f.fileName)}</a>
-            <button class="btn btn-sm btn-outline-danger delete-file-btn" data-fileid="${escapeHtml(f.fileID)}" data-filepath="${escapeHtml(f.filePath)}">&#x2715;</button>
+            <button type="button" class="btn btn-link text-truncate mr-2 open-file-btn" data-fileid="${escapeHtml(f.fileID)}" style="max-width:200px">${escapeHtml(f.fileName)}</button>
+            <button type="button" class="btn btn-sm btn-outline-danger delete-file-btn" data-fileid="${escapeHtml(f.fileID)}" aria-label="Delete ${escapeHtml(f.fileName)}">&#x2715;</button>
         </div>
     `).join('');
 }

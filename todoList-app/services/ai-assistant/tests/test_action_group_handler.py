@@ -4,7 +4,7 @@ Tests for action_group handler trust boundary.
 Verifies:
 - userID is read from event['promptSessionAttributes'], not from parameters['userID']
 - ownership is enforced: every todoID/fileID access requires the user own the todo
-- addTodoFile rejects URLs not on the CDN allowlist
+- addTodoFile cannot register unverified URLs
 """
 import json
 import os
@@ -97,7 +97,7 @@ class TestOwnershipEnforcement(unittest.TestCase):
         mock_client.update_item.assert_called_once()
 
 
-class TestAddTodoFileUrlAllowlist(unittest.TestCase):
+class TestAddTodoFileUrlRegistration(unittest.TestCase):
 
     @patch.object(handler, 'client')
     def test_rejects_url_outside_cdn(self, mock_client):
@@ -113,15 +113,30 @@ class TestAddTodoFileUrlAllowlist(unittest.TestCase):
         mock_client.put_item.assert_not_called()
 
     @patch.object(handler, 'client')
-    def test_accepts_url_on_cdn(self, mock_client):
+    def test_rejects_unverified_url_on_cdn(self, mock_client):
         mock_client.get_item.return_value = _ddb_todo_item(user_id='owner@e.com')
         event = _event(
             'addTodoFile',
             parameters={'todoID': 't1', 'fileName': 'a.png', 'fileUrl': 'https://cdn.test.example/a.png'},
             prompt_session_attributes={'userID': 'owner@e.com'},
         )
+        result = handler.lambda_handler(event, None)
+        body = json.loads(result['response']['functionResponse']['responseBody']['TEXT']['body'])
+        self.assertIn('error', body)
+        mock_client.put_item.assert_not_called()
+
+    @patch.object(handler, 's3_client')
+    @patch.object(handler, 'client')
+    def test_delete_rejects_file_from_another_todo(self, mock_client, mock_s3):
+        mock_client.get_item.side_effect = [
+            _ddb_todo_item(user_id='owner@e.com'),
+            {'Item': {'todoID': {'S': 'other'}, 'fileKey': {'S': 'other/other/file'}}},
+        ]
+        event = _event('deleteTodoFile', parameters={'todoID': 't1', 'fileID': 'f1'},
+                       prompt_session_attributes={'userID': 'owner@e.com'})
         handler.lambda_handler(event, None)
-        mock_client.put_item.assert_called_once()
+        mock_s3.delete_object.assert_not_called()
+        mock_client.delete_item.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -2,6 +2,40 @@
 
 # Deploying a sample serverless to-do app on AWS
 
+## Private attachments
+
+The website uses the authenticated files API to request short-lived S3 upload and
+download URLs. The service verifies the Cognito user owns the todo before listing,
+uploading, downloading, or deleting a file. New files store their exact S3 key;
+the browser no longer needs unauthenticated Cognito identity-pool credentials.
+Uploads made through the assistant require a todo to have been opened first and
+confirmation of the selected todo.
+
+Existing records containing raw CloudFront URLs can be opened or deleted when
+their key is under the current user's Cognito-sub/task prefix or their verified
+email/task prefix. Other legacy paths, including old assistant uploads under
+`unassigned/`, require an administrator-reviewed migration; they are not made
+accessible automatically. Tasks created under email-based user IDs also require
+the separate migration described in `docs/MCP-AI-AGENT.md`.
+
+**Deployment is a coordinated breaking change.** The attachments SAM update
+disables the old CloudFront distribution, removes its S3 bucket policy, and
+denies the old unauthenticated identity-pool role access to the files bucket.
+Existing public links and old frontend uploads stop working. Review the
+CloudFormation change set and any manually managed bucket policy, WAF rules,
+and other clients before applying it. Deploy the changed attachments service,
+AI assistant service, and built frontend together, and test in an isolated AWS
+account first. Preserve existing stack parameters, especially `FrontendOrigin`.
+Avoid sharing signed URLs: anyone holding one can use it until it expires.
+
+For testing, sign in as two users and check upload, open, and deletion with
+ordinary and special-character file names. Verify the second user cannot list,
+open, or delete the first user's files and that old public links no longer work.
+Check the browser and Lambda logs for failures without sharing tokens or URLs.
+The deployment must allow the frontend's origin in both the API and S3 CORS
+settings. Separate AWS restrictions such as WAF or bucket policies can still
+cause 403 responses and must be investigated in the deployed account.
+
 Hi guys! In this post, we'll be building a sample todo app on AWS with Python. We will build a web application which enables logged in visitors to manage their todo list. We will use the AWS Serverless Application Model SAM Framework to deploy the backend services - API, Lambda, DynamoDB and Cognito) and will host the frontend on S3 behind a CloudFront distribution.
 The frontend is pretty basic with no fancy visuals (I am no frontend dev :p). We will try to focus on how the resources are created and deployed on AWS.
 

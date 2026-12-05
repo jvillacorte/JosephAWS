@@ -117,27 +117,44 @@ export async function addTodoNotes(todoID: string, notes: string): Promise<boole
 export async function getTodoFiles(todoID: string): Promise<TodoFile[]> {
     const url = `${config.filesApiEndpoint}${todoID}/files`;
     const data = await apiFetch<FilesResponse>(url);
-    return data?.files ?? [];
+    if (!data) throw new Error('Could not load attachments.');
+    return data.files ?? [];
 }
 
-export async function registerTodoFile(todoID: string, fileName: string, filePath: string): Promise<boolean> {
-    const url = `${config.filesApiEndpoint}${todoID}/files/upload`;
-    const options: RequestInit = {
+export async function uploadTodoFile(todoID: string, file: File): Promise<void> {
+    const base = `${config.filesApiEndpoint}${todoID}/files`;
+    const reservation = await apiFetch<{ fileID: string; uploadUrl: string }>(`${base}/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName, filePath }),
-    };
-    const data = await apiFetch<{ status: string }>(url, options);
-    return data?.status === 'success';
+        body: JSON.stringify({ fileName: file.name }),
+    });
+    if (!reservation?.fileID || !reservation.uploadUrl) {
+        throw new Error('Could not prepare the attachment upload.');
+    }
+    try {
+        const upload = await fetch(reservation.uploadUrl, { method: 'PUT', body: file });
+        if (!upload.ok) throw new Error(`File upload failed (${upload.status}).`);
+    } catch (error) {
+        const removed = await deleteTodoFile(todoID, reservation.fileID);
+        if (!removed) console.error('Could not clean up the incomplete attachment:', reservation.fileID);
+        throw error;
+    }
+    const completeUrl = `${base}/${reservation.fileID}/complete`;
+    let complete = await apiFetch<{ status: string }>(completeUrl, { method: 'POST' });
+    if (!complete) complete = await apiFetch<{ status: string }>(completeUrl, { method: 'POST' });
+    if (complete?.status !== 'success') {
+        throw new Error('Could not confirm the upload. Refresh the attachment list before retrying.');
+    }
 }
 
-export async function deleteTodoFile(todoID: string, fileID: string, filePath: string): Promise<boolean> {
+export async function getTodoFileUrl(todoID: string, fileID: string): Promise<string> {
+    const data = await apiFetch<{ url: string }>(`${config.filesApiEndpoint}${todoID}/files/${fileID}/download`);
+    if (!data?.url) throw new Error('Could not open the attachment.');
+    return data.url;
+}
+
+export async function deleteTodoFile(todoID: string, fileID: string): Promise<boolean> {
     const url = `${config.filesApiEndpoint}${todoID}/files/${fileID}/delete`;
-    const options: RequestInit = {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filePath }),
-    };
-    const data = await apiFetch<{ status: string }>(url, options);
+    const data = await apiFetch<{ status: string }>(url, { method: 'DELETE' });
     return data?.status === 'success';
 }

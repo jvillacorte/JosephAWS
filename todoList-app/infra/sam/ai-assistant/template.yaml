@@ -418,12 +418,9 @@ Resources:
         - Delete a todo (always confirm with the user before calling deleteTodo)
         - Add or update notes on a todo
         - List all file attachments on a todo
-        - Register a file that has just been uploaded as an attachment on a todo
         - Remove a file attachment from a todo
 
-        When a user drags and drops a file into the chat, they will provide the file URL
-        and name. Before calling addTodoFile, confirm which todo to attach it to if they
-        have not specified one.
+        For uploads, tell the user to open the todo and use the attachment button.
 
         TOOL USE RULES (read these carefully — they prevent reporting false success):
         - When a user asks for an action in the list above, you MUST call the
@@ -539,21 +536,6 @@ Resources:
                   todoID:
                     Type: string
                     Description: The todo's ID
-                    Required: true
-              - Name: addTodoFile
-                Description: Register a file that has already been uploaded to storage as an attachment on a todo
-                Parameters:
-                  todoID:
-                    Type: string
-                    Description: The todo's ID
-                    Required: true
-                  fileName:
-                    Type: string
-                    Description: Display name of the file
-                    Required: true
-                  fileUrl:
-                    Type: string
-                    Description: The CDN or storage URL of the uploaded file
                     Required: true
               - Name: deleteTodoFile
                 Description: Delete a file attachment from a todo

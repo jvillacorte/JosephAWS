@@ -1,64 +1,29 @@
-import boto3
-import json
 import os
-import logging
-from collections import defaultdict
-from boto3.dynamodb.conditions import Key
 
-client = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+from file_auth import dynamo, log_request, not_found, owns_todo, respond
 
-def getFilesJson(items):
-    # loop through the returned todos and add their attributes to a new dict
-    # that matches the JSON response structure expected by the frontend.
-    fileList = defaultdict(list)
-
-    for item in items:
-        file = {}
-        file["fileID"] = item["fileID"]["S"]
-        file["todoID"] = item["todoID"]["S"]
-        file["fileName"] = item["fileName"]["S"]
-        file["filePath"] = item["filePath"]["S"]
-        fileList["files"].append(file)
-    return fileList
- 
-def getTodosFiles(todoID):
-    # Use the DynamoDB API Query to retrieve todo files from the table that belong
-    # to the specified todoID.
-    filter = "todoID"
-    response = client.query(
-        TableName=os.environ['TODOFILES_TABLE'],
-        IndexName=filter+'Index',
-        KeyConditions={
-            filter: {
-                'AttributeValueList': [
-                    {
-                        'S': todoID
-                    }
-                ],
-                'ComparisonOperator': "EQ"
-            }
-        }
-    )
-    logging.info(response["Items"])
-    fileList = getFilesJson(response["Items"])
-    return json.dumps(fileList)
 
 def lambda_handler(event, context):
-    logger.info(event)
-    todoID = event["pathParameters"]["todoID"]
-    print(f"Getting all files for todo {todoID}")
-    items = getTodosFiles(todoID)
-    logger.info(items)
-    return {
-        'statusCode': 200,
-        'headers': {
-            'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-            'Access-Control-Allow-Headers': 'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token',
-            'Access-Control-Allow-Methods': 'GET',
-            'Content-Type': 'application/json'
-        },
-        'body': items
+    log_request(event)
+    if not owns_todo(event):
+        return not_found()
+    params = {
+        'TableName': os.environ['TODOFILES_TABLE'],
+        'IndexName': 'todoIDIndex',
+        'KeyConditionExpression': 'todoID = :todo',
+        'ExpressionAttributeValues': {':todo': {'S': event['pathParameters']['todoID']}},
     }
-
+    files = []
+    while True:
+        result = dynamo.query(**params)
+        for item in result.get('Items', []):
+            if item.get('status', {}).get('S', 'ready') == 'ready':
+                files.append({
+                    'fileID': item['fileID']['S'],
+                    'todoID': item['todoID']['S'],
+                    'fileName': item['fileName']['S'],
+                })
+        if not result.get('LastEvaluatedKey'):
+            break
+        params['ExclusiveStartKey'] = result['LastEvaluatedKey']
+    return respond(200, {'files': files})

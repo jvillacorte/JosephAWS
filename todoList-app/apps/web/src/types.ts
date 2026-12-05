@@ -12,7 +12,6 @@ export interface TodoFile {
 	fileID: string;
 	todoID: string;
 	fileName: string;
-	filePath: string;
 }
 
 export interface Chatmessage {

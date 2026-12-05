@@ -13,6 +13,10 @@ Globals:
     Environment:
       Variables:
         ALLOWED_ORIGIN: !Ref FrontendOrigin
+        TODO_TABLE: !ImportValue todo-houessou-com-TodoTable
+        TODOFILES_TABLE: !Ref TodoFilesTable
+        TODOFILES_BUCKET: !Ref TodoFilesBucket
+        TODOFILES_BUCKET_CDN: !GetAtt TodoFilesBucketCF.DomainName
     Runtime: python3.14
     Tags:
       Project: todo-houessou-com
@@ -37,7 +41,7 @@ Resources:
                 !Join
                   - ''
                   - - 'https://cognito-idp.'
-                    - '${AWS::Region}'
+                    - !Ref AWS::Region
                     - '.amazonaws.com/'
                     - !ImportValue todo-houessou-com-TodoUserPool
               audience:
@@ -75,14 +79,13 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - 'dynamodb:*'
-                - 's3:GetObject'
-                - 's3:ListBucket'
+                - dynamodb:GetItem
+              Resource: !ImportValue todo-houessou-com-TodoTableArn
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
               Resource:
-                - !GetAtt 'TodoFilesTable.Arn'
                 - !Join [ '', [ !GetAtt 'TodoFilesTable.Arn', '/index/*' ] ]
-                - !GetAtt 'TodoFilesBucket.Arn'
-                - !Join ['', [!GetAtt 'TodoFilesBucket.Arn', '/*']]
 
   addTodoFiles:
     Type: AWS::Serverless::Function
@@ -106,13 +109,67 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - 'dynamodb:*'
-                - 's3:PutObject'
-                - 's3:ListBucket'
-              Resource:
-                - !GetAtt 'TodoFilesTable.Arn'
-                - !GetAtt 'TodoFilesBucket.Arn'
-                - !Join ['', [!GetAtt 'TodoFilesBucket.Arn', '/*']]
+                - dynamodb:GetItem
+              Resource: !ImportValue todo-houessou-com-TodoTableArn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt TodoFilesTable.Arn
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub '${TodoFilesBucket.Arn}/*'
+
+  completeTodoFile:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../../services/attachments-service/src
+      Handler: completeTodoFile.lambda_handler
+      Events:
+        completeFileApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FilesApi
+            Path: /{todoID}/files/{fileID}/complete
+            Method: POST
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !ImportValue todo-houessou-com-TodoTableArn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt TodoFilesTable.Arn
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${TodoFilesBucket.Arn}/*'
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt TodoFilesBucket.Arn
+
+  getTodoFile:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../../services/attachments-service/src
+      Handler: getTodoFile.lambda_handler
+      Events:
+        getFileApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FilesApi
+            Path: /{todoID}/files/{fileID}/download
+            Method: GET
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !ImportValue todo-houessou-com-TodoTableArn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt TodoFilesTable.Arn
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${TodoFilesBucket.Arn}/*'
 
   deleteTodoFile:
     Type: AWS::Serverless::Function
@@ -135,16 +192,14 @@ Resources:
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
-              Action:
-                - 'dynamodb:*'
-                - 's3:PutObject'
-                - 's3:GetObject'
-                - 's3:DeleteObject'
-                - 's3:ListBucket'
-              Resource:
-                - !GetAtt 'TodoFilesTable.Arn'
-                - !GetAtt 'TodoFilesBucket.Arn'
-                - !Join ['', [!GetAtt 'TodoFilesBucket.Arn', '/*']]
+              Action: dynamodb:GetItem
+              Resource: !ImportValue todo-houessou-com-TodoTableArn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:DeleteItem]
+              Resource: !GetAtt TodoFilesTable.Arn
+            - Effect: Allow
+              Action: s3:DeleteObject
+              Resource: !Sub '${TodoFilesBucket.Arn}/*'
 
   TodoFilesTable:
     Type: AWS::DynamoDB::Table
@@ -212,20 +267,6 @@ Resources:
       CloudFrontOriginAccessIdentityConfig:
         Comment: !Join ['', ['access-identity-', !Ref TodoFilesBucket, '.s3.amazonaws.com'] ]
 
-  TodoFilesBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref TodoFilesBucket
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Action:
-              - 's3:GetObject'
-            Resource: !Join ['', [!GetAtt 'TodoFilesBucket.Arn', '/*'] ]
-            Principal:
-              AWS: !Sub 'arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity ${TodoFilesBucketOAI}'
-
   TodoFilesBucketCF:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -238,7 +279,7 @@ Resources:
           Value: SAM
       DistributionConfig:
         Comment: !Join ['', ['CDN for ', !Ref TodoFilesBucket] ]
-        Enabled: 'true'
+        Enabled: 'false'
         DefaultCacheBehavior:
           AllowedMethods:
             - HEAD
@@ -299,7 +340,7 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Effect: "Allow"
+              - Effect: "Deny"
                 Action:
                   - "s3:ListBucket"
                   - "s3:PutObject*"

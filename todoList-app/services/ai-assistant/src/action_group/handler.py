@@ -4,7 +4,6 @@ import logging
 import os
 import uuid
 from datetime import datetime
-from urllib.parse import unquote
 
 client = boto3.client('dynamodb', region_name=os.environ.get('TODO_TABLE_REGION', 'us-east-1'))
 s3_client = boto3.client('s3')
@@ -140,71 +139,62 @@ def completeTodo(todoID):
 
 def deleteTodo(userID, todoID):
     if FILES_TABLE:
-        resp = client.query(
-            TableName=FILES_TABLE,
-            IndexName='todoIDIndex',
-            KeyConditions={'todoID': {'AttributeValueList': [{'S': todoID}], 'ComparisonOperator': 'EQ'}},
-        )
-        for item in resp.get('Items', []):
-            file_id = item['fileID']['S']
-            file_path = item['filePath']['S']
-            if FILES_BUCKET and FILES_BUCKET_CDN:
-                s3_key = unquote(file_path.replace(f'https://{FILES_BUCKET_CDN}/', ''))
-                try:
-                    s3_client.delete_object(Bucket=FILES_BUCKET, Key=s3_key)
-                except Exception as e:
-                    logger.warning(json.dumps({'action': 'deleteTodo_s3_warn', 'fileID': file_id, 'error': str(e)}))
-            client.delete_item(TableName=FILES_TABLE, Key={'fileID': {'S': file_id}})
-    client.delete_item(TableName=TODO_TABLE, Key={'todoID': {'S': todoID}})
+        files = listTodoFiles(todoID, include_pending=True)['files']
+        for item in files:
+            result = deleteTodoFile(userID, todoID, item['fileID'])
+            if result.get('error'):
+                return result
+    client.delete_item(
+        TableName=TODO_TABLE, Key={'todoID': {'S': todoID}},
+        ConditionExpression='attribute_exists(todoID) AND userID = :owner',
+        ExpressionAttributeValues={':owner': {'S': userID}},
+    )
     logger.info(json.dumps({'action': 'deleteTodo', 'userID': userID[:3] + '***', 'todoID': todoID}))
     return {'status': 'success'}
 
 
-def listTodoFiles(todoID):
+def listTodoFiles(todoID, include_pending=False):
     if not FILES_TABLE:
         return {'files': []}
-    resp = client.query(
-        TableName=FILES_TABLE,
-        IndexName='todoIDIndex',
-        KeyConditions={'todoID': {'AttributeValueList': [{'S': todoID}], 'ComparisonOperator': 'EQ'}},
-    )
-    files = [{'fileID': i['fileID']['S'], 'fileName': i['fileName']['S'], 'filePath': i['filePath']['S']} for i in resp.get('Items', [])]
+    params = {
+        'TableName': FILES_TABLE, 'IndexName': 'todoIDIndex',
+        'KeyConditions': {'todoID': {'AttributeValueList': [{'S': todoID}], 'ComparisonOperator': 'EQ'}},
+    }
+    files = []
+    while True:
+        resp = client.query(**params)
+        files.extend({'fileID': i['fileID']['S'], 'fileName': i['fileName']['S']}
+                     for i in resp.get('Items', [])
+                     if include_pending or i.get('status', {}).get('S', 'ready') == 'ready')
+        if not resp.get('LastEvaluatedKey'):
+            break
+        params['ExclusiveStartKey'] = resp['LastEvaluatedKey']
     logger.info(json.dumps({'action': 'listTodoFiles', 'todoID': todoID, 'count': len(files)}))
     return {'files': files}
 
 
-def addTodoFile(todoID, fileName, fileUrl):
-    if not FILES_TABLE:
-        return {'error': 'Files service not configured'}
-    file_id = str(uuid.uuid4())
-    client.put_item(
-        TableName=FILES_TABLE,
-        Item={
-            'fileID': {'S': file_id},
-            'todoID': {'S': todoID},
-            'fileName': {'S': fileName},
-            'filePath': {'S': fileUrl},
-        },
-    )
-    logger.info(json.dumps({'action': 'addTodoFile', 'todoID': todoID, 'fileName': fileName}))
-    return {'status': 'success', 'fileID': file_id}
-
-
-def deleteTodoFile(todoID, fileID):
-    if not FILES_TABLE:
+def deleteTodoFile(userID, todoID, fileID):
+    if not FILES_TABLE or not FILES_BUCKET:
         return {'error': 'Files service not configured'}
     resp = client.get_item(TableName=FILES_TABLE, Key={'fileID': {'S': fileID}})
     item = resp.get('Item')
-    if not item:
+    if not item or item.get('todoID', {}).get('S') != todoID:
         return {'status': 'not_found', 'fileID': fileID}
-    file_path = item['filePath']['S']
-    if FILES_BUCKET and FILES_BUCKET_CDN:
-        s3_key = unquote(file_path.replace(f'https://{FILES_BUCKET_CDN}/', ''))
-        try:
-            s3_client.delete_object(Bucket=FILES_BUCKET, Key=s3_key)
-        except Exception as e:
-            logger.warning(json.dumps({'action': 'deleteTodoFile_s3_warn', 'fileID': fileID, 'error': str(e)}))
-    client.delete_item(TableName=FILES_TABLE, Key={'fileID': {'S': fileID}})
+    key = item.get('fileKey', {}).get('S')
+    if key is None:
+        prefix = f'https://{FILES_BUCKET_CDN}/'
+        path = item.get('filePath', {}).get('S', '')
+        if not FILES_BUCKET_CDN or not path.startswith(prefix):
+            return {'error': 'Delete this legacy attachment from the task view.'}
+        key = path[len(prefix):]
+    if not key.startswith(f'{userID}/{todoID}/'):
+        return {'error': 'Delete this legacy attachment from the task view.'}
+    s3_client.delete_object(Bucket=FILES_BUCKET, Key=key)
+    client.delete_item(
+        TableName=FILES_TABLE, Key={'fileID': {'S': fileID}},
+        ConditionExpression='todoID = :todo',
+        ExpressionAttributeValues={':todo': {'S': todoID}},
+    )
     logger.info(json.dumps({'action': 'deleteTodoFile', 'todoID': todoID, 'fileID': fileID}))
     return {'status': 'success'}
 
@@ -266,16 +256,7 @@ def lambda_handler(event, context):
         body = listTodoFiles(todo_id)
 
     elif function == 'addTodoFile':
-        todo_id = parameters['todoID']
-        file_url = parameters['fileUrl']
-        allowlist_prefix = f'https://{FILES_BUCKET_CDN}/' if FILES_BUCKET_CDN else None
-        if not allowlist_prefix or not file_url.startswith(allowlist_prefix):
-            _emit_metric('UnauthorizedActionAttempt', [{'Name': 'Function', 'Value': 'addTodoFile_url'}])
-            return _err(event, 'fileUrl not on the allowed CDN')
-        if not _assert_owns_todo(user_id, todo_id):
-            _emit_metric('UnauthorizedActionAttempt', [{'Name': 'Function', 'Value': 'addTodoFile'}])
-            return _err(event, 'not authorized for this todo')
-        body = addTodoFile(todo_id, parameters['fileName'], file_url)
+        return _err(event, 'Open the todo and upload the file using the attachment button.')
 
     elif function == 'deleteTodoFile':
         todo_id = parameters['todoID']
@@ -283,7 +264,7 @@ def lambda_handler(event, context):
         if not _assert_owns_todo(user_id, todo_id):
             _emit_metric('UnauthorizedActionAttempt', [{'Name': 'Function', 'Value': 'deleteTodoFile'}])
             return _err(event, 'not authorized for this todo')
-        body = deleteTodoFile(todo_id, file_id)
+        body = deleteTodoFile(user_id, todo_id, file_id)
 
     else:
         body = {'error': f'{event.get("actionGroup", "")}::{function} is not a valid function'}

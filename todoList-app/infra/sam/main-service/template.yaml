@@ -42,7 +42,7 @@ Resources:
           TodoAuthorizer:
             IdentitySource: "$request.header.Authorization"
             JwtConfiguration:
-              issuer: !Join [ '', [ 'https://cognito-idp.', '${AWS::Region}', '.amazonaws.com/', !Ref TodoUserPool ] ]
+              issuer: !Join [ '', [ 'https://cognito-idp.', !Ref AWS::Region, '.amazonaws.com/', !Ref TodoUserPool ] ]
               audience:
                 - !Ref TodoUserPoolClient
         DefaultAuthorizer: TodoAuthorizer
