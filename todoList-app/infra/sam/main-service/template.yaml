@@ -13,8 +13,23 @@ Parameters:
     Default: https://d22sbqs1xffj3v.cloudfront.net
     Description: "Website address allowed to call this API (CORS). After deploying the frontend, change the Default to your CloudFront URL, e.g. https://d123abc.cloudfront.net (no trailing slash)."
 
+  AttachmentsStackName:
+    Type: String
+    Default: todo-houessou-com-attachments-service
+  FilesBucketName:
+    Type: String
+    Default: ''
+  ParameterPrefix:
+    Type: String
+    Default: /todo-houessou-com
+  CognitoDomainPrefix:
+    Type: String
+    Default: ''
+
 Conditions:
   HasReminderEmail: !Not [!Equals [!Ref ReminderEmail, '']]
+  HasFilesBucketName: !Not [!Equals [!Ref FilesBucketName, '']]
+  HasCognitoDomainPrefix: !Not [!Equals [!Ref CognitoDomainPrefix, '']]
 
 Globals:
   Function:
@@ -109,8 +124,8 @@ Resources:
       Environment:
         Variables:
           TODO_TABLE: !Ref TodoTable
-          TODOFILES_BUCKET: !Sub 'todo-app-files-${AWS::AccountId}'
-          TODOFILES_TABLE: 'TodoFilesTable-todo-houessou-com-attachments-service'
+          TODOFILES_BUCKET: !If [HasFilesBucketName, !Ref FilesBucketName, !Sub 'todo-app-files-${AWS::AccountId}']
+          TODOFILES_TABLE: !Sub 'TodoFilesTable-${AttachmentsStackName}'
       CodeUri: ../../../services/main-service/src
       Handler: deleteTodo.lambda_handler
       Events:
@@ -132,10 +147,10 @@ Resources:
                 - 's3:ListBucket'
               Resource:
                 - !GetAtt 'TodoTable.Arn'
-                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/TodoFilesTable-todo-houessou-com-attachments-service'
-                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/TodoFilesTable-todo-houessou-com-attachments-service/index/*'
-                - !Sub 'arn:aws:s3:::todo-app-files-${AWS::AccountId}'
-                - !Sub 'arn:aws:s3:::todo-app-files-${AWS::AccountId}/*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/TodoFilesTable-${AttachmentsStackName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/TodoFilesTable-${AttachmentsStackName}/index/*'
+                - !If [HasFilesBucketName, !Sub 'arn:${AWS::Partition}:s3:::${FilesBucketName}', !Sub 'arn:${AWS::Partition}:s3:::todo-app-files-${AWS::AccountId}']
+                - !If [HasFilesBucketName, !Sub 'arn:${AWS::Partition}:s3:::${FilesBucketName}/*', !Sub 'arn:${AWS::Partition}:s3:::todo-app-files-${AWS::AccountId}/*']
 
   addTodo:
     Type: AWS::Serverless::Function
@@ -315,7 +330,7 @@ Resources:
     Type: AWS::Cognito::UserPoolDomain
     Properties:
       UserPoolId: !Ref TodoUserPool
-      Domain: !Sub 'auth-todo-${AWS::AccountId}'
+      Domain: !If [HasCognitoDomainPrefix, !Ref CognitoDomainPrefix, !Sub 'auth-todo-${AWS::AccountId}']
 
   TodoTable:
     Type: AWS::DynamoDB::Table
@@ -356,21 +371,21 @@ Resources:
   SsmApiUrl:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: /todo-houessou-com/main-service/api-url
+      Name: !Sub '${ParameterPrefix}/main-service/api-url'
       Type: String
       Value: !Join [ '', [ 'https://', !Ref MainHttpApi, '.execute-api.', !Ref 'AWS::Region', '.amazonaws.com/dev' ] ]
 
   SsmCognitoUserPoolId:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: /todo-houessou-com/main-service/cognito-user-pool-id
+      Name: !Sub '${ParameterPrefix}/main-service/cognito-user-pool-id'
       Type: String
       Value: !Ref TodoUserPool
 
   SsmCognitoClientId:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: /todo-houessou-com/main-service/cognito-client-id
+      Name: !Sub '${ParameterPrefix}/main-service/cognito-client-id'
       Type: String
       Value: !Ref TodoUserPoolClient
 

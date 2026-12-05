@@ -36,6 +36,10 @@ The deployment must allow the frontend's origin in both the API and S3 CORS
 settings. Separate AWS restrictions such as WAF or bucket policies can still
 cause 403 responses and must be investigated in the deployed account.
 
+For a separate website and attachments test in an existing account, see
+`docs/attachment-test-powershell.md`. The templates' defaults refer to the
+original deployment; all documented test overrides are required for isolation.
+
 Hi guys! In this post, we'll be building a sample todo app on AWS with Python. We will build a web application which enables logged in visitors to manage their todo list. We will use the AWS Serverless Application Model SAM Framework to deploy the backend services - API, Lambda, DynamoDB and Cognito) and will host the frontend on S3 behind a CloudFront distribution.
 The frontend is pretty basic with no fancy visuals (I am no frontend dev :p). We will try to focus on how the resources are created and deployed on AWS.
 

@@ -1,8 +1,6 @@
 import boto3
-import json
 import os
 import logging
-from collections import defaultdict
 
 from auth import caller_id, path_user_ok, forbidden, not_found, log_request, respond
 
@@ -12,42 +10,6 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 bucket = s3.Bucket(os.environ['TODOFILES_BUCKET'])
-
-def getFilesJson(items):
-    # loop through the returned todos and add their attributes to a new dict
-    # that matches the JSON response structure expected by the frontend.
-    fileList = defaultdict(list)
-
-    for item in items:
-        file = {}
-        file["fileID"] = item["fileID"]["S"]
-        file["todoID"] = item["todoID"]["S"]
-        file["fileName"] = item["fileName"]["S"]
-        file["filePath"] = item["filePath"]["S"]
-        fileList["files"].append(file)
-    return fileList
-
-def getTodosFiles(todoID):
-    # Use the DynamoDB API Query to retrieve todo files from the table that belong
-    # to the specified todoID.
-    filter = "todoID"
-    response = dynamo.query(
-        TableName=os.environ['TODOFILES_TABLE'],
-        IndexName=filter+'Index',
-        KeyConditions={
-            filter: {
-                'AttributeValueList': [
-                    {
-                        'S': todoID
-                    }
-                ],
-                'ComparisonOperator': "EQ"
-            }
-        }
-    )
-    fileList = getFilesJson(response["Items"])
-    return json.dumps(fileList)
-
 
 def deleteTodo(todoID, userID):
     # Atomic ownership check: only deletes if the todo exists AND is the caller's.
@@ -70,22 +32,22 @@ def deleteTodoFilesS3(userID, todoID):
     return (f"{todoID} files deleted from s3")
 
 def deleteTodoFilesDynamo(todoID):
-    data = json.loads(getTodosFiles(todoID))
-    if data :
-        files = data["files"]
-        for file in files:
-            fileID = file["fileID"]
+    params = {
+        'TableName': os.environ['TODOFILES_TABLE'],
+        'IndexName': 'todoIDIndex',
+        'KeyConditionExpression': 'todoID = :todo',
+        'ExpressionAttributeValues': {':todo': {'S': todoID}},
+    }
+    while True:
+        response = dynamo.query(**params)
+        for item in response.get('Items', []):
             dynamo.delete_item(
                 TableName=os.environ['TODOFILES_TABLE'],
-                Key={
-                    'fileID': {
-                        'S': fileID
-                    }
-                }
+                Key={'fileID': item['fileID']},
             )
-        return (f"{todoID} files deleted from dynamoDB")
-    else:
-        return (f"{todoID}: no files to delete")
+        if not response.get('LastEvaluatedKey'):
+            break
+        params['ExclusiveStartKey'] = response['LastEvaluatedKey']
 
 
 def lambda_handler(event, context):

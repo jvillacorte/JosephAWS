@@ -68,6 +68,9 @@ with mock_aws():
     s3.put_object(Bucket="todofiles-test", Key=f"{B}/{T}/f-1-doc.txt", Body=b"x")
     ddb.put_item(TableName="TodoFiles", Item={"fileID": {"S": "f-1"}, "todoID": {"S": T},
                  "fileName": {"S": "doc.txt"}, "filePath": {"S": f"{B}/{T}/f-1-doc.txt"}})
+    s3.put_object(Bucket="todofiles-test", Key=f"{B}/{T}/f-2", Body=b"new")
+    ddb.put_item(TableName="TodoFiles", Item={"fileID": {"S": "f-2"}, "todoID": {"S": T},
+                 "fileName": {"S": "new.txt"}, "fileKey": {"S": f"{B}/{T}/f-2"}})
 
     # --- Koko's attack script, with A's token ---
     check("A reads B's list via B path", call("getTodos", ev(A, {"userID": B}))[0], 403)
@@ -80,7 +83,7 @@ with mock_aws():
 
     s, b = call("getTodo", ev(B, {"userID": B, "todoID": T}))
     check("B's task untouched after attacks", (s, b["completed"], b["notes"]), (200, False, ""))
-    check("B's S3 file still there", s3.list_objects_v2(Bucket="todofiles-test")["KeyCount"], 1)
+    check("B's S3 files still there", s3.list_objects_v2(Bucket="todofiles-test")["KeyCount"], 2)
     check("A's own list stays empty", call("getTodos", ev(A, {"userID": A}))[1], {})
 
     # --- legit B operations still work ---

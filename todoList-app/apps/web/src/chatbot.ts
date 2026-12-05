@@ -61,6 +61,10 @@ function formatBotText(text: string): string {
 }
 
 export function openChatSession(): void {
+    if (!config.chatbotWsEndpoint) {
+        setStatus('Unavailable', false);
+        return;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) return; // already connected
 
     const stored = localStorage.getItem('sessionTokens');
